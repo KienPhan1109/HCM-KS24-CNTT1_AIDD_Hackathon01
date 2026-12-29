@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { createLoan, fetchBooks, fetchHealth, fetchLoans, fetchMembers, pickupLoan } from "./api/loansApi";
+import {
+  createLoan,
+  fetchBooks,
+  fetchHealth,
+  fetchLoanDetail,
+  fetchLoans,
+  fetchMembers,
+  pickupLoan,
+  renewLoan,
+} from "./api/loansApi";
 
 const INITIAL_FORM = {
   memberId: "1",
@@ -24,6 +33,9 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", keyword: "", memberId: "" });
   const [banner, setBanner] = useState(null);
+  const [renewTarget, setRenewTarget] = useState(null);
+  const [renewDays, setRenewDays] = useState("3");
+  const [historyDetail, setHistoryDetail] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -64,6 +76,33 @@ export default function App() {
       const data = await pickupLoan(loanId);
       setBanner({ type: "ok", text: `Đã nhận sách cho phiếu #${data.loan.id} (hạn trả ${data.loan.dueDate})` });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleRenewSubmit(event) {
+    event.preventDefault();
+    if (!renewTarget) return;
+    const parsedDays = Number(renewDays);
+    try {
+      const data = await renewLoan(renewTarget.id, parsedDays);
+      setBanner({
+        type: "ok",
+        text: `Đã gia hạn phiếu #${data.loan.id}: hạn mới ${data.loan.dueDate}, phạt lần này ${money(data.fine)}`,
+      });
+      setRenewTarget(null);
+      setHistoryDetail({ loan: data.loan, history: data.history });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleViewHistory(loanId) {
+    try {
+      const data = await fetchLoanDetail(loanId);
+      setHistoryDetail(data);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -131,7 +170,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Sách</th><th>Thành viên</th><th>Ngày mượn</th><th>Hạn trả</th><th>Phạt</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Sách</th><th>Thành viên</th><th>Ngày mượn</th><th>Hạn trả</th><th>Gia hạn</th><th>Phạt</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -142,17 +181,91 @@ export default function App() {
                 <td>{loan.member?.fullName}</td>
                 <td>{loan.borrowDate}</td>
                 <td>{loan.dueDate}</td>
+                <td>{loan.renewalCount} lần ({loan.renewedDays} ngày)</td>
                 <td>{money(loan.renewalFine + loan.lateFine)}</td>
                 <td>{STATUS_LABELS[loan.status] || loan.status}</td>
                 <td className="actions-cell">
                   {loan.status === "RESERVED" && (
-                    <button type="button" onClick={() => handlePickup(loan.id)}>Nhận sách</button>
+                    <button type="button" className="small" onClick={() => handlePickup(loan.id)}>Nhận sách</button>
                   )}
+                  {loan.status === "BORROWED" && (
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => {
+                        setRenewTarget(loan);
+                        setRenewDays("3");
+                      }}
+                    >
+                      Gia hạn
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="small secondary"
+                    onClick={() => handleViewHistory(loan.id)}
+                  >
+                    Lịch sử
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+
+        {renewTarget && (
+          <div className="inline-panel">
+            <h4>Gia hạn phiếu #{renewTarget.id} – {renewTarget.book?.title} (hạn hiện tại: {renewTarget.dueDate})</h4>
+            <form className="inline-row" onSubmit={handleRenewSubmit}>
+              <label>
+                Số ngày thêm (1–7):{" "}
+                <input
+                  type="number"
+                  min="1"
+                  max="7"
+                  value={renewDays}
+                  onChange={(e) => setRenewDays(e.target.value)}
+                />
+              </label>
+              <button type="submit" className="small">Xác nhận gia hạn</button>
+              <button type="button" className="small secondary" onClick={() => setRenewTarget(null)}>Đóng</button>
+            </form>
+          </div>
+        )}
+
+        {historyDetail && (
+          <div className="inline-panel">
+            <div className="inline-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+              <h4 style={{ margin: 0 }}>
+                Lịch sử gia hạn phiếu #{historyDetail.loan.id} – {historyDetail.loan.book?.title}
+              </h4>
+              <button type="button" className="small secondary" onClick={() => setHistoryDetail(null)}>Đóng</button>
+            </div>
+            {historyDetail.history.length === 0 ? (
+              <div className="muted">Chưa có bản ghi lịch sử gia hạn nào trong hệ thống cho phiếu này.</div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>Lần</th><th>Hạn trả cũ</th><th>Hạn trả mới</th><th>Số ngày thêm</th><th>Phạt trễ</th><th>Ngày thực hiện</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyDetail.history.map((item, idx) => (
+                    <tr key={item.id}>
+                      <td>{idx + 1}</td>
+                      <td>{item.oldDueDate}</td>
+                      <td>{item.newDueDate}</td>
+                      <td>{item.extraDays}</td>
+                      <td>{money(item.fine)}</td>
+                      <td>{item.createdAt}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
