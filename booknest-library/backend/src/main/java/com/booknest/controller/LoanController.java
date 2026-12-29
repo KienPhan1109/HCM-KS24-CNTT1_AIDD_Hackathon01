@@ -1,6 +1,7 @@
 package com.booknest.controller;
 
 import com.booknest.dto.CreateLoanRequest;
+import com.booknest.exception.ApiException;
 import com.booknest.model.Loan;
 import com.booknest.service.LoanService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -53,5 +54,25 @@ public class LoanController {
             ? value.intValue()
             : null;
     return loanService.renewLoan(id, extraDays);
+  }
+
+  @PostMapping("/{id}/return")
+  public Map<String, Loan> returnLoan(
+      @PathVariable Long id,
+      @RequestBody(required = false) JsonNode body) {
+    String condition = null;
+    if (body != null && !body.isNull()) {
+      if (!body.isObject()) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Request body must be a JSON object");
+      }
+      if (body.has("condition") && !body.get("condition").isNull()) {
+        JsonNode conditionNode = body.get("condition");
+        if (!conditionNode.isTextual()) {
+          throw new ApiException(HttpStatus.BAD_REQUEST, "condition must be GOOD or MINOR_DAMAGE");
+        }
+        condition = conditionNode.asText();
+      }
+    }
+    return Map.of("loan", loanService.returnLoan(id, condition));
   }
 }
